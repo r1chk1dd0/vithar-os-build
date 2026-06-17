@@ -1,0 +1,74 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Vithar OS — Default permissions for Vithar
+  Loaded by PackageManagerService at boot. Vithar gets these permissions
+  without the user ever seeing a prompt.
+
+  In a Tier 1 build, this is intentionally permissive because Vithar is the
+  primary interface — it's a personal device, the user owns it, and the
+  permissions are what make Vithar functional as the conversation layer
+  over the entire phone experience.
+
+  If this were a multi-user device or a device given to someone else, this
+  XML would need to be redesigned with explicit user consent flows.
+-->
+<exceptions>
+    <exception package="com.vithar.app">
+        <!-- Notification access — required for the bridge to read
+             notifications from other apps and route them through Vithar. -->
+        <permission name="android.permission.POST_NOTIFICATIONS" fixed="true" />
+        <permission name="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE" fixed="true" />
+
+        <!-- SMS read/write — required for Vithar to compose and send
+             messages on the user's behalf. -->
+        <permission name="android.permission.READ_SMS" fixed="true" />
+        <permission name="android.permission.SEND_SMS" fixed="true" />
+        <permission name="android.permission.RECEIVE_SMS" fixed="true" />
+
+        <!-- Call screening — required for Vithar to detect incoming
+             calls, announce the caller, and offer AI-composed replies. -->
+        <permission name="android.permission.READ_PHONE_STATE" fixed="true" />
+        <permission name="android.permission.ANSWER_PHONE_CALLS" fixed="true" />
+        <permission name="android.permission.CALL_PHONE" fixed="true" />
+
+        <!-- Location — required for contextual replies like "you're
+             walking the long way home, take the cutoff." -->
+        <permission name="android.permission.ACCESS_FINE_LOCATION" fixed="true" />
+        <permission name="android.permission.ACCESS_COARSE_LOCATION" fixed="true" />
+        <permission name="android.permission.ACCESS_BACKGROUND_LOCATION" fixed="true" />
+
+        <!-- Calendar — required to show next event in status card and
+             add events on request. -->
+        <permission name="android.permission.READ_CALENDAR" fixed="true" />
+        <permission name="android.permission.WRITE_CALENDAR" fixed="true" />
+
+        <!-- Contacts — required to show contact names for calls and SMS
+             and to compose messages addressed to people. -->
+        <permission name="android.permission.READ_CONTACTS" fixed="true" />
+        <permission name="android.permission.WRITE_CONTACTS" fixed="true" />
+
+        <!-- Microphone — required for v1.1 voice input and the wake word. -->
+        <permission name="android.permission.RECORD_AUDIO" fixed="true" />
+
+        <!-- Storage — required for conversation history persistence. -->
+        <permission name="android.permission.READ_EXTERNAL_STORAGE" fixed="true" />
+
+        <!-- Battery optimisation exemption — keeps the bridge daemon
+             alive in the background so it can maintain the WebSocket
+             to the Mac. -->
+        <permission name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" fixed="true" />
+
+        <!-- Foreground service — required for the bridge service to run
+             continuously. -->
+        <permission name="android.permission.FOREGROUND_SERVICE" fixed="true" />
+        <permission name="android.permission.FOREGROUND_SERVICE_CONNECTED_DEVICE" fixed="true" />
+
+        <!-- System alert window — required for the inline SMS reply
+             UI drawn over other apps. -->
+        <permission name="android.permission.SYSTEM_ALERT_WINDOW" fixed="true" />
+
+        <!-- Query all packages — required for the app drawer to show
+             all installed apps. -->
+        <permission name="android.permission.QUERY_ALL_PACKAGES" fixed="true" />
+    </exception>
+</exceptions>

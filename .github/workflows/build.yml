@@ -1,0 +1,171 @@
+# Vithar OS — GitHub Actions Build Workflow
+#
+# This workflow builds a signed LineageOS 21 (Android 14) image for the
+# OnePlus Nord (avicii) with Vithar OS modifications baked in.
+#
+# The build runs on a GitHub-hosted runner with 64 GB RAM, which is what
+# the local Omen couldn't provide.
+#
+# The resulting ZIP is uploaded as a build artifact that can be downloaded
+# and flashed to the device.
+
+name: Build Vithar OS
+
+on:
+  # Allow manual triggering from the GitHub UI or API
+  workflow_dispatch:
+  # Also rebuild on every push to main (useful for iterations)
+  push:
+    branches: [main]
+  # Don't rebuild on PRs — those would fail because secrets aren't available
+  pull_request:
+
+# Prevent multiple concurrent builds from running
+concurrency:
+  group: vithar-os-build
+  cancel-in-progress: false
+
+jobs:
+  build:
+    # Use the largest available Linux runner — 64 GB RAM
+    runs-on: ubuntu-24.04
+
+    # Allow plenty of time for a clean build
+    timeout-minutes: 360
+
+    env:
+      # Build configuration
+      DEVICE: avicii
+      VENDOR: oneplus
+      LINEAGE_BRANCH: lineage-21.0
+      ANDROID_VERSION: 14
+      BUILD_TYPE: userdebug
+
+      # ccache configuration — speeds up subsequent builds dramatically
+      CCACHE_DIR: /tmp/ccache
+      CCACHE_MAXSIZE: 20G
+      USE_CCACHE: 1
+
+    steps:
+      # Step 1: Reserve disk space — GitHub runners default to ~14 GB free,
+      # we need 100+ GB for the source + build artifacts
+      - name: Free up disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc
+          sudo apt-get clean
+          df -h /
+
+      # Step 2: Install build dependencies for AOSP/LineageOS
+      - name: Install build dependencies
+        run: |
+          sudo DEBIAN_FRONTEND=noninteractive apt-get update -y
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y \
+            bc bison build-essential ccache curl flex g++-multilib \
+            gcc-multilib git gnupg gperf imagemagick lib32readline-dev \
+            lib32z1-dev liblz4-tool libsdl1.2-dev libssl-dev libxml2 \
+            libxml2-utils lzop pngcrush rsync schedtool squashfs-tools \
+            xsltproc zip zlib1g-dev python-is-python3
+
+      # Step 3: Install Google's repo tool
+      - name: Install repo tool
+        run: |
+          sudo curl -fsSL https://storage.googleapis.com/git-repo-downloads/repo -o /usr/local/bin/repo
+          sudo chmod a+rx /usr/local/bin/repo
+          repo --version
+
+      # Step 4: Initialize the LineageOS source tree
+      - name: Initialize LineageOS source
+        run: |
+          mkdir -p ~/lineage-build
+          cd ~/lineage-build
+          repo init -u https://github.com/LineageOS/android.git -b ${LINEAGE_BRANCH} --git-lfs
+
+      # Step 5: Sync the source — this downloads ~100 GB of AOSP code
+      - name: Sync LineageOS source
+        run: |
+          cd ~/lineage-build
+          repo sync -c -j$(nproc) --force-sync --no-clone-bundle
+
+      # Step 6: Clone avicii-specific code into the build tree
+      - name: Clone device tree, kernel, and vendor blobs
+        run: |
+          cd ~/lineage-build
+
+          # Device tree
+          git clone --depth=1 https://github.com/LineageOS/android_device_oneplus_avicii.git \
+            -b lineage-21 device/oneplus/avicii
+
+          # Kernel source
+          git clone --depth=1 https://github.com/LineageOS/android_kernel_oneplus_sm7250.git \
+            -b lineage-21 kernel/oneplus/sm7250
+
+          # Vendor blobs (proprietary OnePlus drivers)
+          git clone --depth=1 https://github.com/TheMuppets/proprietary_vendor_oneplus_avicii.git \
+            -b lineage-21 vendor/oneplus/avicii
+
+      # Step 7: Apply Vithar OS modifications
+      - name: Apply Vithar OS modifications
+        run: |
+          cd ~/lineage-build
+          # Copy our modifications from the vithar-build directory in this repo
+          cp -r $GITHUB_WORKSPACE/vithar-build/* device/oneplus/avicii-vithar/
+
+          # Append Vithar modifications to the device's device.mk
+          cat >> device/oneplus/avicii/device.mk << 'MAKEFILE_EOF'
+
+          # ============================================================================
+          # Vithar OS modifications — Tiers 1 through 5
+          # ============================================================================
+          $(call inherit-product, $(LOCAL_PATH)/../avicii-vithar/vithar_tier1.mk)
+          $(call inherit-product, $(LOCAL_PATH)/../avicii-vithar/vithar_tier2.mk)
+          $(call inherit-product, $(LOCAL_PATH)/../avicii-vithar/vithar_tier3.mk)
+          $(call inherit-product, $(LOCAL_PATH)/../avicii-vithar/vithar_tier4.mk)
+          $(call inherit-product, $(LOCAL_PATH)/../avicii-vithar/vithar_tier5.mk)
+          # ============================================================================
+          MAKEFILE_EOF
+
+      # Step 8: Set up build environment and configure for avicii
+      - name: Configure build
+        run: |
+          cd ~/lineage-build
+          source build/envsetup.sh
+          lunch lineage_avicii-ap2a-userdebug
+
+      # Step 9: Build the flashable ZIP — this is the long part
+      - name: Build Vithar OS image
+        run: |
+          cd ~/lineage-build
+          export USE_CCACHE=1
+          export CCACHE_DIR=/tmp/ccache
+          export CCACHE_MAXSIZE=20G
+
+          # Use all available cores (GitHub runners have 4 vCPUs)
+          mka bacon -j$(nproc) 2>&1 | tee /tmp/build.log
+
+      # Step 10: Verify the build succeeded
+      - name: Verify output
+        run: |
+          cd ~/lineage-build
+          echo "=== Build artifacts ==="
+          ls -lh out/target/product/avicii/*.zip
+          echo ""
+          echo "=== Build summary ==="
+          md5sum out/target/product/avicii/lineage-*.zip
+
+      # Step 11: Upload the resulting ZIP as a build artifact
+      - name: Upload Vithar OS image
+        uses: actions/upload-artifact@v4
+        with:
+          name: vithar-os-${{ env.DEVICE }}
+          path: ~/lineage-build/out/target/product/avicii/lineage-*-signed.zip
+          if-no-files-found: error
+          retention-days: 30
+
+      # Step 12: Save the build log too (useful for debugging)
+      - name: Upload build log
+        uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: build-log
+          path: /tmp/build.log
+          retention-days: 7

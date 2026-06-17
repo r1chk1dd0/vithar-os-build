@@ -1,0 +1,19 @@
+# Vithar bridge system service — runs at boot, before the Android framework
+# is fully loaded. Maintains a WebSocket connection to the Hermes daemon
+# on the Mac over Tailscale, and hands it off to the Vithar app when the
+# app starts.
+
+service vithar_bridge /system/bin/vithar_bridge_service
+    class core
+    user system
+    group system inet
+    socket vithar_bridge stream 0666 system system
+    oneshot
+
+# When Vithar app starts, it connects to the vithar_bridge socket
+# and inherits the bridge connection.
+
+on property:sys.boot_completed=1
+    # Once boot completes, the system service connects to Tailscale
+    # and opens the WebSocket to the Mac.
+    exec - system system -- /system/bin/vithar_bridge_service --start

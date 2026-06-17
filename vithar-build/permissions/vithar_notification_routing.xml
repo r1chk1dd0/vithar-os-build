@@ -1,0 +1,44 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Vithar OS — Notification routing configuration
+
+  Controls which apps' notifications are routed through the Vithar
+  inline conversation interface versus the standard Android notification
+  shade.
+
+  Mode "vithar_inline": notification appears as an inline card in the
+  Vithar conversation, with reply buttons. The user never leaves the
+  Vithar interface to respond.
+
+  Mode "standard_shade": notification appears in the standard Android
+  notification shade. User opens the source app to reply.
+
+  Mode "silent": notification is suppressed entirely. Used for low-value
+  notifications that add noise without information.
+
+  The default rule at the bottom catches all unlisted packages.
+-->
+<routing>
+    <!-- Messaging apps — high priority, routed through Vithar -->
+    <route package="com.whatsapp" mode="vithar_inline" />
+    <route package="org.telegram.messenger" mode="vithar_inline" />
+    <route package="org.thoughtcrime.securesms" mode="vithar_inline" />
+    <route package="com.google.android.apps.messaging" mode="vithar_inline" />
+    <route package="com.android.mms" mode="vithar_inline" />
+    <route package="com.samsung.android.dialer.telecom" mode="vithar_inline" />
+
+    <!-- Calendar reminders — routed through Vithar with smart context -->
+    <route package="com.google.android.calendar" mode="vithar_inline" />
+    <route package="com.lineageos.calendar" mode="vithar_inline" />
+
+    <!-- Email — standard shade. Reply-via-Vithar requires v1.1. -->
+    <route package="com.google.android.gm" mode="standard_shade" />
+    <route package="com.microsoft.office.outlook" mode="standard_shade" />
+
+    <!-- Low-value apps — silent -->
+    <route package="com.android.systemui" mode="silent" />
+    <route package="com.google.android.gms" mode="silent" />
+
+    <!-- Default — anything not listed -->
+    <route package="*" mode="standard_shade" />
+</routing>
