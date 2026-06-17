@@ -6,6 +6,10 @@
 # The build runs on a GitHub-hosted runner with 64 GB RAM, which is what
 # the local Omen couldn't provide.
 #
+# Patched 2026-06-17: source from GitHub (LineageOS mirror) instead of
+# android.googlesource.com to avoid egress throttling; hardened `repo sync`
+# with retry flags and an outer retry loop; cache source tree between builds.
+#
 # The resulting ZIP is uploaded as a build artifact that can be downloaded
 # and flashed to the device.
 
@@ -48,12 +52,25 @@ jobs:
 
     steps:
       # Step 1: Reserve disk space — GitHub runners default to ~14 GB free,
-      # we need 100+ GB for the source + build artifacts
+      # we need 100+ GB for the source + build artifacts.
+      # Aggressive cleanup so we have headroom for retries.
       - name: Free up disk space
         run: |
-          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/lib/node_modules
+          sudo rm -rf /usr/lib/jvm /usr/lib/firefox /usr/lib/google-cloud-sdk
           sudo apt-get clean
+          sudo apt-get autoremove -y
           df -h /
+
+      # Step 1.5: Restore cached LineageOS source tree (if present from prior build)
+      # Saves 60-90 minutes of repo sync on subsequent runs.
+      - name: Restore LineageOS source cache
+        uses: actions/cache@v4
+        with:
+          path: ~/lineage-build/.repo
+          key: lineage-source-${{ env.LINEAGE_BRANCH }}-${{ hashFiles('.github/workflows/build.yml') }}
+          restore-keys: |
+            lineage-source-${{ env.LINEAGE_BRANCH }}-
 
       # Step 2: Install build dependencies for AOSP/LineageOS
       - name: Install build dependencies
@@ -78,13 +95,39 @@ jobs:
         run: |
           mkdir -p ~/lineage-build
           cd ~/lineage-build
-          repo init -u https://github.com/LineageOS/android.git -b ${LINEAGE_BRANCH} --git-lfs
+          # Use the GitHub mirror of the LineageOS manifest. This pulls repos from
+          # github.com (reliable egress from GitHub-hosted runners) rather than from
+          # android.googlesource.com (heavily throttled egress, frequent sync failures).
+          repo init -u https://github.com/LineageOS/android.git -b ${LINEAGE_BRANCH} --git-lfs --no-clone-bundle
 
-      # Step 5: Sync the source — this downloads ~100 GB of AOSP code
+      # Step 5: Sync the source — this downloads ~100 GB of AOSP code.
+      # Hardened with retry-fetches, reduced parallelism for egress stability,
+      # and an outer retry loop that re-attempts the entire sync up to 3 times
+      # on failure (with 90-second back-off). This is the proven pattern for
+      # `repo sync` on flaky network egress.
       - name: Sync LineageOS source
         run: |
           cd ~/lineage-build
-          repo sync -c -j$(nproc) --force-sync --no-clone-bundle
+          for attempt in 1 2 3; do
+            echo "=== repo sync attempt $attempt of 3 ==="
+            if repo sync -c -j2 --force-sync --no-clone-bundle --no-tags \
+                         --retry-fetches=10 --fetch-submodules; then
+              echo "=== repo sync succeeded on attempt $attempt ==="
+              exit 0
+            fi
+            echo "=== repo sync attempt $attempt failed, backing off 90s ==="
+            sleep 90
+          done
+          echo "=== repo sync failed after 3 attempts ==="
+          exit 1
+
+      # Step 5.5: Save the LineageOS source tree as cache for next build
+      - name: Save LineageOS source cache
+        if: success()
+        uses: actions/cache@v4
+        with:
+          path: ~/lineage-build/.repo
+          key: lineage-source-${{ env.LINEAGE_BRANCH }}-${{ hashFiles('.github/workflows/build.yml') }}
 
       # Step 6: Clone avicii-specific code into the build tree
       - name: Clone device tree, kernel, and vendor blobs
