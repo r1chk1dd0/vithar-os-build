@@ -46,9 +46,12 @@ jobs:
       BUILD_TYPE: userdebug
 
       # ccache configuration — speeds up subsequent builds dramatically
+      # ccache disabled for v1 — first build has no prior cache so ccache
+      # only consumes disk. Re-enable for incremental builds once we have
+      # a populated cache to amortise compile time across runs.
       CCACHE_DIR: /tmp/ccache
-      CCACHE_MAXSIZE: 20G
-      USE_CCACHE: 1
+      CCACHE_MAXSIZE: 5G
+      USE_CCACHE: 0
 
     steps:
       # Step 1: Reserve disk space — GitHub runners default to ~14 GB free,
@@ -120,6 +123,19 @@ jobs:
           done
           echo "=== repo sync failed after 3 attempts ==="
           exit 1
+          # Unreachable, but explicit for clarity
+
+      # Step 5.4: Disk usage check — verify we have room for the build
+      # before proceeding. If we're tight, fail fast with a clear message.
+      - name: Verify disk space after sync
+        run: |
+          AVAILABLE_GB=$(df -BG / | awk 'NR==2 {gsub("G",""); print $4}')
+          echo "=== Disk space after sync: ${AVAILABLE_GB}G available ==="
+          if [ "${AVAILABLE_GB}" -lt 30 ]; then
+            echo "::error::Insufficient disk space (${AVAILABLE_GB}G < 30G required)"
+            echo "::error::Free up space or split the build across smaller steps"
+            exit 1
+          fi
 
       # Step 5.5: Save the LineageOS source tree as cache for next build
       - name: Save LineageOS source cache
@@ -174,13 +190,22 @@ jobs:
           source build/envsetup.sh
           lunch lineage_avicii-ap2a-userdebug
 
-      # Step 9: Build the flashable ZIP — this is the long part
+      # Step 9: Build the flashable ZIP — this is the long part.
+      # Disk cleanup before compile: LineageOS build emits 30-50GB of
+      # intermediate objects into out/. We pre-emptively free what we can
+      # to keep the runner healthy through the 4-6h compile.
       - name: Build Vithar OS image
         run: |
           cd ~/lineage-build
-          export USE_CCACHE=1
+          export USE_CCACHE=0
           export CCACHE_DIR=/tmp/ccache
-          export CCACHE_MAXSIZE=20G
+          export CCACHE_MAXSIZE=5G
+
+          # Clean intermediate objects that won't be reused
+          rm -rf out/obj/APPS out/obj/JAVA_LIBRARIES
+          rm -rf out/target/product/avicii/obj
+          rm -rf out/target/product/avicii/system
+          df -h /
 
           # Use all available cores (GitHub runners have 4 vCPUs)
           mka bacon -j$(nproc) 2>&1 | tee /tmp/build.log
